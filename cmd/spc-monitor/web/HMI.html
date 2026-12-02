@@ -1,0 +1,651 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Line HMI · EV battery plant</title>
+<style>
+  /* High-performance HMI (ISA-101 style): grey when normal, color only for something that needs attention. */
+  :root {
+    --bg: #D5D8DC; --panel: #F4F5F6; --edge: #A8AEB6; --ink: #1E2227; --muted: #4C525A; --dark: #3A3F46;
+    --equip: #6B7280; --dim: #B9BEC5; --blue: #1F4E8C; --amber: #9A5B00; --red: #B3261E;
+    --lamp-blue: #2F6FD0; --lamp-red: #D93025; --lamp-amber: #F2B33D; --lamp-green: #2E9E5B;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.35 "Segoe UI", Inter, system-ui, sans-serif; }
+  .num { font-family: Consolas, "IBM Plex Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+  button { font: inherit; cursor: pointer; }
+  button:disabled { cursor: not-allowed; opacity: .45; }
+  a { color: var(--blue); }
+
+  header { background: var(--dark); color: #F1F2F4; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 10px 18px; }
+  header h1 { margin: 0; font-size: 21px; font-weight: 800; }
+  header .sub { font-size: 12.5px; color: #C3C8CF; }
+  .badge { border-radius: 6px; padding: 6px 12px; font-size: 14px; font-weight: 800; letter-spacing: .03em; background: #E4E6E9; color: var(--ink); }
+  .badge.stopping { background: var(--lamp-amber); }
+  .badge.stopped { background: #8A9099; color: #fff; }
+  .badge.estop { background: var(--lamp-red); color: #fff; animation: blink 1s steps(2) infinite; }
+  .kpis { display: flex; gap: 18px; font-size: 12px; color: #C3C8CF; }
+  .kpis b { display: block; font-size: 19px; color: #F1F2F4; }
+  .grow { flex: 1; }
+  .pb { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 14px 6px 8px; border-radius: 10px; border: 1px solid var(--equip); background: #4C525A; color: #F1F2F4; font-weight: 700; text-align: left; }
+  .pb .cap { width: 36px; height: 36px; border-radius: 50%; box-shadow: inset 0 -4px 0 rgba(0,0,0,.25), 0 0 0 4px #24282D; flex: none; }
+  .pb small { display: block; font-size: 11px; font-weight: 500; color: #C3C8CF; }
+  .estop { display: flex; align-items: center; gap: 10px; min-height: 62px; padding: 6px 16px 6px 7px; border-radius: 10px; border: 2px solid var(--lamp-amber); background: var(--lamp-amber); color: var(--ink); font-size: 17px; font-weight: 900; }
+  .estop .cap { width: 48px; height: 48px; border-radius: 50%; background: #C62828; box-shadow: inset 0 -6px 0 rgba(0,0,0,.3), 0 0 0 3px var(--ink); }
+  .clock { font-size: 13px; color: #C3C8CF; text-align: right; }
+  .clock b { display: block; font-size: 20px; color: #F1F2F4; }
+  .links { display: flex; gap: 8px; }
+  .links a { color: #DDE3EA; font-size: 13px; border: 1px solid #6B7280; border-radius: 6px; padding: 4px 10px; text-decoration: none; }
+  .links a:hover { border-color: #DDE3EA; }
+
+  #alarms { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 22px; padding: 7px 18px; font-size: 13.5px; border-bottom: 2px solid var(--edge); background: #E4E6E9; color: var(--muted); }
+  #alarms.has { background: #FFF3DC; border-color: var(--amber); color: #3D2600; }
+  #alarms.red { background: #FDE7E5; border-color: var(--red); color: #5C120E; }
+  #alarms .count { font-weight: 800; }
+  #alarms button { background: none; border: 0; padding: 0; color: inherit; text-align: left; }
+  #alarms button:hover { text-decoration: underline; }
+  .sev { font-weight: 800; margin-right: 4px; }
+  .sev.red { color: var(--red); } .sev.amber { color: #7A4700; } .sev.blue { color: var(--blue); }
+
+  #wait { display: none; margin: 12px 18px 0; padding: 12px 16px; border: 2px dashed var(--equip); border-radius: 10px; background: var(--panel); font-size: 15px; }
+  body.offline #wait { display: block; }
+  body.offline main { opacity: .55; }
+
+  main { display: flex; flex-direction: column; gap: 12px; padding: 12px 18px 18px; }
+  .panel { background: var(--panel); border: 1px solid var(--edge); border-radius: 10px; padding: 10px 14px; }
+  .panel h2 { margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: var(--dark); }
+  .lhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 14px; margin-bottom: 2px; }
+  .lhead .info { font-size: 13px; color: var(--muted); }
+  .lhead .info b { color: var(--ink); }
+  .mimic svg { width: 100%; height: auto; display: block; }
+  .st { cursor: pointer; }
+  .st:focus { outline: none; }
+  .st:focus .box, .st:hover .box { stroke: var(--blue); stroke-width: 3; }
+  .blink { animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
+  .tanks { display: flex; flex-wrap: wrap; justify-content: space-around; }
+  .stock { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .bar { height: 12px; background: #C9CDD2; border-radius: 6px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--dark); }
+  .bar.low > div { background: var(--lamp-amber); }
+  .srow { display: flex; justify-content: space-between; font-size: 13px; }
+  label.f { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; margin-top: 10px; }
+  label.f span { font-weight: 400; color: var(--muted); }
+  .f input, .f select { height: 42px; font-size: 19px; padding: 0 10px; border: 2px solid var(--equip); border-radius: 6px; background: #fff; color: var(--ink); }
+  .f select { font-size: 15px; }
+  .row2 { display: flex; gap: 8px; margin-top: 8px; }
+  .btn { min-height: 42px; padding: 0 14px; border-radius: 8px; border: 2px solid var(--blue); background: #fff; color: var(--blue); font-weight: 700; }
+  .btn.plain { border-color: var(--equip); color: var(--ink); }
+  .btn.red { border-color: var(--red); color: var(--red); }
+  .msg { min-height: 1.3em; margin-top: 8px; font-size: 13px; color: var(--muted); }
+  .msg.err { color: var(--red); font-weight: 600; }
+  .trends { display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow: auto; }
+  .tr { cursor: pointer; border-radius: 6px; padding: 2px 4px; }
+  .tr:hover { background: #E4E6E9; }
+  .tr .h { display: flex; justify-content: space-between; align-items: baseline; font-size: 12.5px; }
+  .tr .h b.v { font-size: 15px; }
+  .tr .h b.v.out { color: var(--red); }
+  .tr svg { width: 100%; height: 46px; display: block; }
+  .tags { max-height: 520px; overflow: auto; margin-top: 8px; border-top: 1px solid var(--edge); }
+  table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  th { position: sticky; top: 0; background: var(--panel); text-align: left; color: var(--muted); font-weight: 600; padding: 4px 6px; }
+  td { border-top: 1px solid #DADDE1; padding: 3px 6px; }
+  td.v { text-align: right; font-weight: 600; }
+  td.t { color: var(--muted); }
+  tr.chg td.v { background: #FFF3DC; }
+  .filter { width: 100%; height: 36px; margin-top: 8px; padding: 0 10px; border: 1px solid var(--equip); border-radius: 6px; font: inherit; }
+
+  dialog { border: 1px solid var(--edge); border-radius: 12px; padding: 0; width: min(520px, 94vw); color: var(--ink); background: var(--panel); }
+  dialog::backdrop { background: rgba(30,34,39,.45); }
+  .fp-head { display: flex; align-items: center; gap: 12px; background: var(--dark); color: #F1F2F4; padding: 12px 16px; }
+  .fp-head h3 { margin: 0; font-size: 18px; flex: 1; }
+  .fp-head button { background: none; border: 1px solid #8A9099; color: #F1F2F4; border-radius: 6px; padding: 4px 10px; }
+  .fp-body { padding: 12px 16px 16px; }
+  .fp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; font-size: 13.5px; }
+  .fp-grid div { display: flex; justify-content: space-between; border-bottom: 1px solid #DADDE1; padding: 3px 0; }
+  .fp-grid span { color: var(--muted); }
+  .fp-state { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+  .fp-state i { width: 16px; height: 16px; border-radius: 50%; display: inline-block; }
+  .fp-role { font-size: 13px; color: var(--muted); margin: 10px 0 0; }
+  .fp-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  @media (prefers-reduced-motion: reduce) { .blink, .badge.estop { animation: none; } }
+</style>
+</head>
+<body class="offline">
+<header>
+  <div>
+    <h1>Line HMI · Plant overview</h1>
+    <div class="sub">Line 1 battery modules → transfer buffer → Line 2 vehicle install</div>
+  </div>
+  <span class="badge" id="mode">—</span>
+  <div class="kpis">
+    <span>Cars per hour<b class="num" id="kCars">—</b></span>
+    <span>Modules per hour<b class="num" id="kMods">—</b></span>
+    <span>Shipped<b class="num" id="kShip">—</b></span>
+  </div>
+  <span class="grow"></span>
+  <button class="pb" id="bStart"><span class="cap" style="background:var(--lamp-green)" aria-hidden="true"></span><span>Start all<small>all stations</small></span></button>
+  <button class="pb" id="bStop"><span class="cap" style="background:var(--lamp-amber)" aria-hidden="true"></span><span>Controlled stop<small>finish work in process</small></span></button>
+  <button class="pb" id="bReset"><span class="cap" style="background:#2F6FD0" aria-hidden="true"></span><span id="bResetLbl">Reset<small>after an E-stop</small></span></button>
+  <button class="estop" id="bEstop"><span class="cap" aria-hidden="true"></span>E-STOP</button>
+  <div class="clock">Shift time<b class="num" id="clock">--:--:--</b><span id="feed">offline</span></div>
+  <nav class="links"><a href="/" target="_blank" rel="noopener">SPC dashboard</a><a href="/operator" target="_blank" rel="noopener">Station screens</a></nav>
+</header>
+<div id="alarms" role="status" aria-live="polite"><span class="count">No active alarms</span></div>
+<div id="wait">Waiting for the plant simulator. Open the sim (<span class="num">dist\Dashboard.html</span>) and this screen comes alive within a second or two.</div>
+
+<main>
+  <div id="lines"></div>
+  <div class="grid">
+    <section class="panel">
+      <h2>Tanks and line-side stock</h2>
+      <div class="tanks" id="tanks"></div>
+      <div class="stock" id="stock"></div>
+    </section>
+    <section class="panel">
+      <h2>Setpoints</h2>
+      <label class="f">Target cars per hour <span>15 to 40. Line 1 makes 4 modules for every car.</span>
+        <input class="num" id="inTarget" type="number" min="15" max="40" step="1"></label>
+      <div class="row2"><button class="btn" id="bTarget">Apply target</button></div>
+      <label class="f">Station <span>stations with a measured reading</span>
+        <select id="spStation"></select></label>
+      <label class="f"><span id="spInfo">—</span>
+        <input class="num" id="inSp" type="number" step="0.01"></label>
+      <div class="row2"><button class="btn" id="bSp">Apply setpoint</button><button class="btn plain" id="bSpReset">Back to design</button></div>
+      <div class="msg" id="spMsg"></div>
+    </section>
+    <section class="panel">
+      <h2>Trends · last 40 readings</h2>
+      <div class="trends" id="trends"></div>
+    </section>
+    <section class="panel">
+      <h2>PLC tags</h2>
+      <input class="filter" id="tagFilter" type="search" placeholder="Filter tags, e.g. weld or Run" aria-label="Filter tags">
+      <div class="tags"><table><thead><tr><th>Name</th><th>Type</th><th style="text-align:right">Value</th></tr></thead><tbody id="tagBody"></tbody></table></div>
+    </section>
+  </div>
+</main>
+
+<dialog id="fp" aria-labelledby="fpTitle">
+  <div class="fp-head"><h3 id="fpTitle">Station</h3><button id="fpClose">Close</button></div>
+  <div class="fp-body" id="fpBody"></div>
+</dialog>
+
+<script>
+"use strict";
+const POLL_MS = 1000, HMI_BY = "Shift supervisor";
+const UNITS = { v: "V", nm: "N·m", mohm: "MΩ", uohm: "µΩ", mm: "mm", kwh: "kWh", kg: "kg", l: "L", ml: "mL" };
+const ANDON = { maintenance: "Maintenance", quality: "Quality", material: "Material", teamlead: "Team lead" };
+const LAMP = { blue: "#2F6FD0", red: "#D93025", amber: "#F2B33D", green: "#2E9E5B", off: "#B9BEC5" };
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const hms = t => { t = Math.max(0, Math.floor(t)); return [t / 3600 | 0, (t % 3600) / 60 | 0, t % 60].map(n => String(n).padStart(2, "0")).join(":"); };
+function niceChar(c) {
+  const parts = c.split("_"); let unit = "";
+  if (parts.length > 1 && UNITS[parts[parts.length - 1]]) unit = UNITS[parts.pop()];
+  const label = parts.join(" ").replace(/\b(hv)\b/g, m => m.toUpperCase());
+  return { label: label.charAt(0).toUpperCase() + label.slice(1), unit };
+}
+const fmtV = v => v == null ? "—" : Math.abs(v) < 20 ? v.toFixed(2) : v.toFixed(1);
+const inSpec = (m, v) => v == null || ((m.lsl == null || v >= m.lsl) && (m.usl == null || v <= m.usl));
+
+let plant = null, live = false, prod = null, vis = null, tick = 0, fpKey = null;
+let byKey = new Map(), andonBy = new Map(), prevTags = new Map();
+
+// ---------- commands to the sim (through the monitor's queue) ----------
+async function send(cmd, okText) {
+  try {
+    const r = await fetch("/commands", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ type: "plant", by: HMI_BY }, cmd)) });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.error || r.statusText); }
+    note(okText || "Sent", false);
+  } catch (e) { note("Not sent: " + e.message, true); }
+}
+function note(text, err) { const m = $("spMsg"); m.textContent = text; m.className = "msg" + (err ? " err" : ""); }
+
+$("bStart").onclick = () => send({ action: "start" }, "Start all sent");
+$("bStop").onclick = () => send({ action: "stop" }, "Controlled stop sent");
+$("bReset").onclick = () => { const act = $("bReset").dataset.act || "reset"; send({ action: act }, act === "release" ? "E-stop released" : "Reset sent"); };
+// Where the plant is in getting back from an E-stop: 1. release the button, 2. Reset there, 3. Start all.
+function estopStep() {
+  const at = plant.estopStation ? `at ${plant.estopWhere}` : "on the Line HMI";
+  return plant.estopLatched ? `step 1 of 3: release the button ${at}` : `step 2 of 3: press Reset ${at}`;
+}
+$("bEstop").onclick = () => send({ action: "estop", where: "Line HMI" }, "E-STOP sent");
+$("bTarget").onclick = () => {
+  const v = +$("inTarget").value;
+  if (!(v >= 15 && v <= 40)) { note("Target must be 15 to 40 cars per hour", true); return; }
+  targetDirty = false; send({ action: "target", value: Math.round(v) }, `Target ${Math.round(v)} cars/hr sent`);
+};
+$("bSp").onclick = () => {
+  const s = byKey.get($("spStation").value), v = +$("inSp").value;
+  if (!s || !s.measure || $("inSp").value === "") return;
+  if (!inSpec(s.measure, v)) { note(`Setpoint must be inside the spec, ${s.measure.lsl} to ${s.measure.usl}`, true); return; }
+  spDirty = false; send({ action: "setpoint", station: s.key, value: v }, `${s.name} setpoint ${v} sent`);
+};
+$("bSpReset").onclick = () => {
+  const s = byKey.get($("spStation").value); if (!s || !s.measure) return;
+  spDirty = false; send({ action: "setpoint", station: s.key, value: s.measure.target }, `${s.name} back to design ${s.measure.target}`);
+};
+let targetDirty = false, spDirty = false;
+$("inTarget").oninput = () => { targetDirty = true; };
+$("inSp").oninput = () => { spDirty = true; };
+$("spStation").onchange = () => { spDirty = false; renderSetpoints(true); };
+$("tagFilter").oninput = () => renderTags();
+
+// ---------- station look-ups ----------
+const lineOf = s => plant.lines.find(l => l.short === s.line);
+const tagNo = s => { const ln = plant.stations.filter(x => x.line === s.line); return `${s.line}-${String(ln.indexOf(s) + 1).padStart(2, "0")}`; };
+function lamps(s) {
+  const a = andonBy.get(s.key), estop = plant.mode === "estop", c = s.stateClass;
+  return {
+    blue: a ? (a.ackAt == null ? "blink" : "on") : "off",
+    red: estop ? "blink" : c === "faulted" ? "on" : "off",
+    amber: !estop && (c === "starved" || c === "blocked" || c === "planned" || s.warned) ? "on" : "off",
+    green: !estop && c === "running" ? "on" : "off",
+  };
+}
+function look(s) { // box colors: the most urgent condition wins
+  if (plant.mode === "estop" && plant.estopStation === s.key) return { fill: "#B3261E", stroke: "#7A1712", sw: 4, label: plant.estopLatched ? "E-STOP PRESSED" : "RELEASED · RESET", col: "#FFFFFF", here: true };
+  if (plant.mode === "estop" || s.stateClass === "faulted") return { fill: "#FDE7E5", stroke: "#B3261E", sw: 3, label: plant.mode === "estop" ? "E-STOP" : "FAULT", col: "#8E1D17" };
+  if (andonBy.get(s.key)) return { fill: "#E3ECF8", stroke: "#1F4E8C", sw: 3, label: "ANDON", col: "#1F4E8C" };
+  if (s.stateClass === "planned") return { fill: "#FFF3DC", stroke: "#9A5B00", sw: 3, label: "PLANNED STOP", col: "#7A4700" };
+  if (s.stateClass === "starved" || s.stateClass === "blocked") return { fill: "#FFF3DC", stroke: "#9A5B00", sw: 2, label: s.stateClass.toUpperCase(), col: "#7A4700" };
+  if (s.warned) return { fill: "#FFF3DC", stroke: "#9A5B00", sw: 2, label: s.service ? "SERVICE DUE" : "WARNING", col: "#7A4700" };
+  return { fill: "#F4F5F6", stroke: "#6B7280", sw: 1.5, label: s.awaitVision ? "AI CHECK" : "RUN", col: "#4C525A" };
+}
+function robotText(s) {
+  if (plant.mode === "estop") return "OFF";
+  return { running: "RUN", faulted: "FAULT", planned: "STOP", starved: "IDLE", blocked: "IDLE" }[s.stateClass] || s.stateClass;
+}
+function split2(name) { // two balanced lines for a station box
+  const w = name.split(" "); if (w.length < 2) return [name, ""];
+  let best = 1, diff = 1e9;
+  for (let i = 1; i < w.length; i++) { const d = Math.abs(w.slice(0, i).join(" ").length - w.slice(i).join(" ").length); if (d < diff) { diff = d; best = i; } }
+  return [w.slice(0, best).join(" "), w.slice(best).join(" ")];
+}
+
+// ---------- widget drawings (SVG) ----------
+function stackLight(cx, y, L) {
+  let s = `<rect x="${cx - 9}" y="${y}" width="18" height="52" rx="3" fill="#3A3F46"/>`;
+  ["blue", "red", "amber", "green"].forEach((c, i) => {
+    const st = L[c];
+    s += `<rect x="${cx - 6}" y="${y + 3 + i * 12}" width="12" height="10" rx="2" fill="${st === "off" ? LAMP.off : LAMP[c]}"${st === "blink" ? ' class="blink"' : ""}/>`;
+  });
+  return s + `<rect x="${cx - 1.5}" y="${y + 52}" width="3" height="10" fill="#3A3F46"/>`;
+}
+function motor(cx, cy, s) {
+  const run = s.stateClass === "running" && plant.mode !== "estop", bad = s.stateClass === "faulted" || plant.mode === "estop";
+  return `<rect x="${cx - 20}" y="${cy - 9}" width="7" height="18" rx="2" fill="#8A9099"/><rect x="${cx + 13}" y="${cy - 4}" width="10" height="8" fill="#8A9099"/>
+    <circle cx="${cx}" cy="${cy}" r="14" fill="${run ? "#3A3F46" : "#F4F5F6"}" stroke="${bad ? "#B3261E" : "#3A3F46"}" stroke-width="${bad ? 3 : 2}"/>
+    <text x="${cx}" y="${cy + 5}" text-anchor="middle" font-size="14" font-weight="700" fill="${run ? "#fff" : "#3A3F46"}">M</text>`;
+}
+function meter(cx, cy, ok) {
+  const c = ok ? "#3A3F46" : "#B3261E";
+  return `<rect x="${cx - 16}" y="${cy - 12}" width="32" height="24" rx="3" fill="#F4F5F6" stroke="${c}" stroke-width="2"/>
+    <path d="M${cx - 9} ${cy + 5} L${cx} ${cy - 6} L${cx + 9} ${cy + 5}" fill="none" stroke="${c}" stroke-width="2"/>
+    <path d="M${cx + 16} ${cy - 6} l9 -9" stroke="${c}" stroke-width="2"/><circle cx="${cx + 26}" cy="${cy - 16}" r="3" fill="${c}"/>`;
+}
+function camera(cx, cy, busy) {
+  return `<rect x="${cx - 18}" y="${cy - 11}" width="30" height="22" rx="4" fill="#3A3F46"/>
+    <circle cx="${cx + 15}" cy="${cy}" r="8" fill="${busy ? "#F2B33D" : "#F4F5F6"}" stroke="#3A3F46" stroke-width="3"/>
+    <path d="M${cx - 12} ${cy + 11} v8 h20 v-8" fill="none" stroke="#3A3F46" stroke-width="2"/>`;
+}
+
+function deviceLines(s) {
+  const out = [], icons = [];
+  const lastV = s.measure ? s.measure.trend[0] : null, ok = s.measure ? inSpec(s.measure, lastV) : true;
+  if (s.robot) icons.push(cx => motor(cx, 0, s));
+  if (s.measure) icons.push(cx => meter(cx, 0, ok));
+  if (s.vision) icons.push(cx => camera(cx, 0, s.awaitVision));
+  if (s.measure) out.push({ t: `${fmtV(lastV)} ${niceChar(s.measure.char).unit}`, c: ok ? "#1E2227" : "#B3261E", b: true });
+  if (s.vision) {
+    const v = vis && vis.station === s.key ? vis : null;
+    out.push(s.awaitVision ? { t: "AI checking…", c: "#7A4700", b: true } : v ? { t: `${v.verdict} ${v.score.toFixed(2)}`, c: v.verdict === "PASS" ? "#1E2227" : "#B3261E", b: true } : { t: prod && prod.vision && !prod.vision.online ? "inspector offline" : "camera ready", c: "#4C525A" });
+  }
+  if (s.robot) out.push({ t: `Robot ${robotText(s)}`, c: s.stateClass === "faulted" ? "#B3261E" : "#1E2227", b: !s.measure });
+  if (s.consumable) out.push({ t: `tote ${s.consumable.level}/${s.consumable.capacity}`, c: s.warned ? "#7A4700" : "#4C525A" });
+  if (s.service && s.warned) out.push({ t: "service due", c: "#7A4700", b: true });
+  if (s.measure && out.length < 2) out.push({ t: `SP ${fmtV(s.measure.setpoint)}`, c: "#4C525A" });
+  return { icons, lines: out.slice(0, 2) };
+}
+
+function lineSVG(ln, sts) {
+  const W = 1400, main = sts.filter(s => !s.outComp), supply = sts.filter(s => s.outComp);
+  const oy = supply.length ? 112 : 0, n = main.length, pitch = (W - 40) / n, bw = Math.min(124, pitch - 34), H = oy + 268;
+  const cx = i => 20 + pitch * (i + 0.5), idx = new Map(main.map((s, i) => [s.key, i]));
+  const conveyorRun = plant.mode === "running" || plant.mode === "stopping";
+  let g = `<svg viewBox="0 0 ${W} ${H}" role="group" aria-label="${esc(ln.name)} mimic">
+    <defs><pattern id="hatch${ln.short}" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="10" height="10" fill="${conveyorRun ? "#8A9099" : "#B9BEC5"}"/><rect width="4" height="10" fill="#C9CDD2"/></pattern>
+      <marker id="arr${ln.short}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="#3A3F46"/></marker></defs>
+    <rect x="10" y="${oy + 109}" width="${W - 20}" height="18" rx="9" fill="url(#hatch${ln.short})" stroke="#6B7280"/>`;
+
+  // Parts waiting on the conveyor in front of each station (filled) and rework parts (hollow)
+  main.forEach((s, i) => {
+    const left = i ? cx(i - 1) + bw / 2 : 10, right = cx(i) - bw / 2, room = Math.floor((right - left - 8) / 14);
+    const items = [...Array(Math.min(s.rwq, room)).fill("rw"), ...Array(Math.max(0, Math.min(s.queue, room - s.rwq))).fill("q")];
+    items.forEach((k, j) => {
+      const x = right - 15 - j * 14;
+      g += k === "rw" ? `<rect x="${x}" y="${oy + 112.5}" width="11" height="11" rx="2" fill="#F4F5F6" stroke="#9A5B00" stroke-width="2"/>`
+                      : `<rect x="${x}" y="${oy + 112.5}" width="11" height="11" rx="2" fill="#3A3F46"/>`;
+    });
+    if (s.queue + s.rwq > room && room > 0) g += `<text x="${(left + right) / 2}" y="${oy + 104}" text-anchor="middle" font-size="10" fill="#4C525A">${s.queue + s.rwq}</text>`;
+  });
+
+  // Supply stations (module receive, feeders) above the station they feed, with the stock they keep there
+  const groups = new Map();
+  supply.forEach(s => { if (!groups.has(s.outTo)) groups.set(s.outTo, []); groups.get(s.outTo).push(s); });
+  groups.forEach((list, to) => {
+    const ti = idx.get(to); if (ti == null) return;
+    const target = byKey.get(to);
+    list.forEach((s, j) => {
+      const k = list.length, bx = cx(ti) + (j - (k - 1) / 2) * 124, ax = cx(ti) + (k === 1 ? 32 : (j - (k - 1) / 2) * 64);
+      const st = target && target.stock.find(x => x.key === s.outComp), L = look(s), lamp = lamps(s);
+      const dot = lamp.red !== "off" ? LAMP.red : lamp.blue !== "off" ? LAMP.blue : lamp.amber !== "off" ? LAMP.amber : lamp.green !== "off" ? LAMP.green : LAMP.off;
+      const buf = plant.buffers.find(b => b.to === s.key);
+      g += `<g class="st" data-key="${esc(s.key)}" tabindex="0" role="button" aria-label="${esc(s.name)}: ${esc(s.stateText)}">
+        <rect class="box" x="${bx - 56}" y="6" width="112" height="${buf ? 72 : 62}" rx="6" fill="${L.fill}" stroke="${L.stroke}" stroke-width="${L.sw}"/>
+        <circle cx="${bx - 44}" cy="20" r="6" fill="${dot}"${lamp.red === "blink" || lamp.blue === "blink" ? ' class="blink"' : ""}/>
+        <text x="${bx - 34}" y="24" font-size="11.5" font-weight="700" fill="#1E2227">${esc(s.name.length > 17 ? s.name.slice(0, 16) + "…" : s.name)}</text>
+        <text x="${bx}" y="44" text-anchor="middle" font-size="11.5" fill="#1E2227">${st ? `${esc(st.label)} <tspan font-weight="700" fill="${st.have < st.need ? "#7A4700" : "#1E2227"}">${st.have}/${st.cap}</tspan>` : ""}</text>
+        <text x="${bx}" y="60" text-anchor="middle" font-size="10.5" fill="#4C525A">${esc(L.label)} · ${s.avg ? s.avg.toFixed(0) + " s" : "—"}</text>
+        ${buf ? `<text x="${bx}" y="73" text-anchor="middle" font-size="10.5" fill="#4C525A">from ${esc(buf.from)} buffer ${buf.count}/${buf.cap}</text>` : ""}
+      </g>
+      <path d="M${bx} ${buf ? 78 : 68} V86 H${ax} V${oy + 60}" fill="none" stroke="#3A3F46" stroke-width="2" marker-end="url(#arr${ln.short})"/>`;
+    });
+  });
+
+  // Main flow stations
+  main.forEach((s, i) => {
+    const c = cx(i), x = c - bw / 2, L = look(s), [n1, n2] = split2(s.name), prog = s.part && s.ct ? Math.min(1, s.prog / s.ct) : 0;
+    g += `<g class="st" data-key="${esc(s.key)}" tabindex="0" role="button" aria-label="${esc(tagNo(s))} ${esc(s.name)}: ${esc(s.stateText)}">
+      ${stackLight(c, oy + 4, lamps(s))}
+      <rect class="box" x="${x}" y="${oy + 66}" width="${bw}" height="104" rx="7" fill="${L.fill}" stroke="${L.stroke}" stroke-width="${L.sw}"/>
+      <text x="${x + 7}" y="${oy + 80}" font-size="10" fill="${L.here ? "#fff" : "#4C525A"}" class="num">${tagNo(s)}</text>
+      <text x="${x + bw - 7}" y="${oy + 80}" text-anchor="end" font-size="10" font-weight="700" fill="${s.rework ? "#7A4700" : "#4C525A"}" class="num">${esc(s.part)}${s.rework ? " RW" : ""}</text>
+      <text x="${c}" y="${oy + 98}" text-anchor="middle" font-size="12" font-weight="700" fill="${L.here ? "#fff" : "#1E2227"}">${esc(n1)}</text>
+      <text x="${c}" y="${oy + 112}" text-anchor="middle" font-size="12" font-weight="700" fill="${L.here ? "#fff" : "#1E2227"}">${esc(n2)}</text>
+      <text x="${c}" y="${oy + 138}" text-anchor="middle" font-size="16" font-weight="600" fill="${L.here ? "#fff" : "#1E2227"}" class="num">${s.avg ? s.avg.toFixed(1) + " s" : "—"}</text>
+      <text x="${c}" y="${oy + 153}" text-anchor="middle" font-size="9.5" font-weight="800" letter-spacing=".06em" fill="${L.col}">${esc(L.label)}</text>
+      <rect x="${x + 7}" y="${oy + 159}" width="${bw - 14}" height="5" rx="2.5" fill="#C9CDD2"/>
+      <rect x="${x + 7}" y="${oy + 159}" width="${(bw - 14) * prog}" height="5" rx="2.5" fill="#3A3F46"/>`;
+    const d = deviceLines(s), k = d.icons.length;
+    d.icons.forEach((f, j) => {
+      const ix = c + (j - (k - 1) / 2) * 46;
+      g += `<g transform="translate(${ix} ${oy + 200}) scale(${k > 1 ? 0.85 : 1}) translate(${-ix} 0)">${f(ix)}</g>`;
+    });
+    d.lines.forEach((l, j) => {
+      g += `<text x="${c}" y="${oy + 236 + j * 14}" text-anchor="middle" font-size="11.5" font-weight="${l.b ? 700 : 400}" fill="${l.c}">${esc(l.t)}</text>`;
+    });
+    g += `</g>`;
+  });
+  return g + `</svg>`;
+}
+
+// ---------- panels ----------
+function renderLines() {
+  const box = $("lines"), fe = document.activeElement, focusKey = fe && fe.closest && fe.closest("#lines .st") ? fe.closest(".st").dataset.key : null;
+  if (box.dataset.ver !== plant.lines.map(l => l.short).join()) {
+    box.dataset.ver = plant.lines.map(l => l.short).join();
+    box.innerHTML = plant.lines.map(l => `<section class="panel" style="margin-bottom:12px"><div class="lhead"><h2>${esc(l.name)}</h2><span class="info" id="info-${l.short}"></span></div><div class="mimic" id="mimic-${l.short}"></div></section>`).join("");
+  }
+  for (const l of plant.lines) {
+    const sts = plant.stations.filter(s => s.line === l.short);
+    const ps = prod && prod.lines ? prod.lines.find(x => x.short === l.short) : null;
+    const andons = plant.andons.filter(a => a.station.startsWith(l.short + "-")).length;
+    const holds = plant.holds.filter(h => h.station.startsWith(l.short + "-")).length;
+    const conv = plant.mode === "running" || plant.mode === "stopping";
+    $("info-" + l.short).innerHTML = `Takt <b class="num">${l.takt.toFixed(0)} s</b> · Rate <b class="num">${ps && ps.jph != null ? ps.jph.toFixed(0) : "—"} / ${l.target}</b> ${esc((l.unit || "unit").toLowerCase())}s per hr · Conveyor drive <b>${conv ? "RUN" : "STOP"}</b>${andons ? ` · <b style="color:var(--blue)">${andons} andon</b>` : ""}${holds ? ` · <b style="color:#7A4700">${holds} on hold</b>` : ""}`;
+    $("mimic-" + l.short).innerHTML = lineSVG(l, sts);
+  }
+  if (focusKey) { const el = box.querySelector(`.st[data-key="${CSS.escape(focusKey)}"]`); if (el) el.focus(); }
+}
+
+function tankSVG(label, val, cap, unit, warnAt) {
+  const h = 140, lvl = cap ? h * Math.max(0, Math.min(1, val / cap)) : 0, low = warnAt != null && val <= cap * warnAt;
+  const col = low ? "#F2B33D" : "#5B7DB1";
+  return `<svg viewBox="0 0 160 220" width="160" height="220" role="img" aria-label="${esc(label)}: ${val} of ${cap} ${unit}">
+    <rect x="40" y="16" width="80" height="${h}" rx="12" fill="#F4F5F6" stroke="#3A3F46" stroke-width="2.5"/>
+    <clipPath id="clip-${esc(label).replace(/\W/g, "")}"><rect x="41" y="17" width="78" height="${h - 2}" rx="11"/></clipPath>
+    <rect x="41" y="${16 + h - lvl}" width="78" height="${lvl}" fill="${col}" clip-path="url(#clip-${esc(label).replace(/\W/g, "")})"/>
+    <line x1="120" y1="${16 + h * 0.1}" x2="129" y2="${16 + h * 0.1}" stroke="#3A3F46"/><text x="132" y="${20 + h * 0.1}" font-size="10" fill="#4C525A">HI</text>
+    ${warnAt != null ? `<line x1="120" y1="${16 + h * (1 - warnAt)}" x2="129" y2="${16 + h * (1 - warnAt)}" stroke="#3A3F46"/><text x="132" y="${20 + h * (1 - warnAt)}" font-size="10" fill="#4C525A">LO</text>` : ""}
+    <text x="80" y="${16 + h / 2 + 8}" text-anchor="middle" font-size="24" font-weight="700" fill="#1E2227" class="num" paint-order="stroke" stroke="#F4F5F6" stroke-width="4">${val}</text>
+    <text x="80" y="180" text-anchor="middle" font-size="13" font-weight="700" fill="#1E2227">${esc(label)}</text>
+    <text x="80" y="198" text-anchor="middle" font-size="12" fill="${low ? "#7A4700" : "#4C525A"}">${val} of ${cap} ${esc(unit)}${low ? " · LOW" : ""}</text></svg>`;
+}
+function renderTanks() {
+  let t = "";
+  for (const b of plant.buffers) t += tankSVG(`${b.from} → ${b.to.split("-")[0]} buffer`, b.count, b.cap, "modules", null);
+  for (const s of plant.stations) if (s.consumable) t += tankSVG(s.consumable.label, s.consumable.level, s.consumable.capacity, "fills", s.consumable.warnAt);
+  $("tanks").innerHTML = t;
+  let r = "";
+  for (const s of plant.stations) for (const k of s.stock) {
+    const low = k.have < k.need;
+    r += `<div><div class="srow"><span>${esc(s.name)} · ${esc(k.label)}</span><b class="num"${low ? ' style="color:#7A4700"' : ""}>${k.have} / ${k.cap}${low ? " LOW" : ""}</b></div>
+      <div class="bar${low ? " low" : ""}"><div style="width:${Math.min(100, k.have / k.cap * 100)}%"></div></div></div>`;
+  }
+  $("stock").innerHTML = r ? `<h2 style="margin-top:6px">Line-side stock</h2>${r}` : "";
+}
+
+function renderSetpoints(force) {
+  const sel = $("spStation"), measured = plant.stations.filter(s => s.measure);
+  const sig = measured.map(s => s.key).join();
+  if (sel.dataset.sig !== sig) {
+    const keep = sel.value;
+    sel.innerHTML = measured.map(s => `<option value="${esc(s.key)}">${esc(s.key)} · ${esc(s.name)}</option>`).join("");
+    sel.dataset.sig = sig; sel.value = byKey.has(keep) ? keep : "L1-sides";
+    force = true;
+  }
+  if (!targetDirty && document.activeElement !== $("inTarget")) $("inTarget").value = plant.targetJPH;
+  const s = byKey.get(sel.value);
+  if (!s || !s.measure) return;
+  const c = niceChar(s.measure.char);
+  $("spInfo").textContent = `${c.label} setpoint, ${c.unit || "units"} · design ${s.measure.target} · spec ${s.measure.lsl} to ${s.measure.usl}`;
+  if (force || (!spDirty && document.activeElement !== $("inSp"))) $("inSp").value = s.measure.setpoint;
+}
+
+function renderTrends() {
+  const W = 300, H = 46;
+  $("trends").innerHTML = plant.stations.filter(s => s.measure).map(s => {
+    const m = s.measure, vals = m.trend.slice().reverse(), c = niceChar(m.char), last = m.trend[0];
+    const span = (m.usl - m.lsl) || 1, mn = m.lsl - span * 0.35, mx = m.usl + span * 0.35;
+    const y = v => H - 3 - (Math.min(mx, Math.max(mn, v)) - mn) / (mx - mn) * (H - 6);
+    const pts = vals.map((v, i) => `${(4 + i * (W - 8) / Math.max(1, 39)).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const outs = vals.map((v, i) => inSpec(m, v) ? "" : `<circle cx="${(4 + i * (W - 8) / 39).toFixed(1)}" cy="${y(v).toFixed(1)}" r="3" fill="#B3261E"/>`).join("");
+    return `<div class="tr" data-key="${esc(s.key)}" title="Open ${esc(s.name)}">
+      <div class="h"><span>${esc(s.name)} · ${esc(c.label)}</span><b class="v num${inSpec(m, last) ? "" : " out"}">${fmtV(last)} ${esc(c.unit)}</b></div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(s.name)} trend">
+        <rect x="0" y="${y(m.usl)}" width="${W}" height="${y(m.lsl) - y(m.usl)}" fill="#E4E6E9"/>
+        <line x1="0" x2="${W}" y1="${y(m.setpoint)}" y2="${y(m.setpoint)}" stroke="#8A9099" stroke-dasharray="4 3"/>
+        ${vals.length > 1 ? `<polyline points="${pts}" fill="none" stroke="#1E2227" stroke-width="1.6" vector-effect="non-scaling-stroke"/>` : ""}${outs}
+      </svg></div>`;
+  }).join("") || `<div class="msg">No readings yet.</div>`;
+}
+
+function tags() {
+  const T = [], modeNo = { stopped: 0, running: 1, stopping: 2, estop: 3 };
+  const add = (n, t, v) => T.push([n, t, v]);
+  add("Plant_Mode", "DINT", `${modeNo[plant.mode]} · ${plant.mode.toUpperCase()}`);
+  add("Plant_EStop", "BOOL", plant.mode === "estop" ? 1 : 0);
+  add("Plant_EStop_Latched", "BOOL", plant.mode === "estop" && plant.estopLatched ? 1 : 0);
+  add("Plant_EStop_Station", "STRING", plant.mode === "estop" ? (plant.estopStation || "HMI") : "");
+  add("Plant_Target_JPH", "INT", plant.targetJPH);
+  add("Plant_SimTime_s", "DINT", Math.floor(plant.simTime));
+  add("Plant_Holds", "INT", plant.holds.length);
+  add("Plant_Andons", "INT", plant.andons.length);
+  if (prod && prod.vision) {
+    add("Vision_Online", "BOOL", prod.vision.online ? 1 : 0);
+    add("Vision_Inspected", "DINT", prod.vision.inspected);
+  }
+  if (vis) { add("Vision_LastVerdict", "STRING", vis.verdict); add("Vision_LastScore", "REAL", vis.score.toFixed(3)); }
+  for (const b of plant.buffers) { const n = `${b.from}_${b.to.split("-")[0]}_Buffer`; add(n + "_Count", "INT", b.count); add(n + "_Cap", "INT", b.cap); }
+  for (const l of plant.lines) {
+    const ps = prod && prod.lines ? prod.lines.find(x => x.short === l.short) : null;
+    add(`${l.short}_Conveyor_Run`, "BOOL", plant.mode === "running" || plant.mode === "stopping" ? 1 : 0);
+    if (ps) { add(`${l.short}_Good`, "DINT", ps.good); add(`${l.short}_Rate_JPH`, "REAL", ps.jph != null ? ps.jph.toFixed(1) : "0.0"); }
+  }
+  for (const s of plant.stations) {
+    const p = s.key.replace("-", "_");
+    add(p + "_Run", "BOOL", s.stateClass === "running" && plant.mode !== "estop" ? 1 : 0);
+    add(p + "_Fault", "BOOL", s.stateClass === "faulted" && !s.planned ? 1 : 0);
+    add(p + "_State", "STRING", s.stateClass);
+    add(p + "_Andon", "BOOL", andonBy.has(s.key) ? 1 : 0);
+    add(p + "_Count", "DINT", s.done);
+    add(p + "_CycleAvg_s", "REAL", s.avg ? s.avg.toFixed(1) : "0.0");
+    if (s.measure) { add(p + "_PV", "REAL", fmtV(s.measure.trend[0])); add(p + "_SP", "REAL", fmtV(s.measure.setpoint)); }
+    if (s.consumable) add(p + "_Tote_Level", "INT", s.consumable.level);
+    for (const k of s.stock) add(`${p}_Stock_${k.key}`, "INT", k.have);
+  }
+  return T;
+}
+function renderTags() {
+  if (!plant) return;
+  const f = $("tagFilter").value.trim().toLowerCase(), now = new Map();
+  $("tagBody").innerHTML = tags().map(([n, t, v]) => {
+    now.set(n, String(v));
+    if (f && !n.toLowerCase().includes(f)) return "";
+    const chg = prevTags.has(n) && prevTags.get(n) !== String(v);
+    return `<tr${chg ? ' class="chg"' : ""}><td class="num">${esc(n)}</td><td class="t">${t}</td><td class="v num">${esc(v)}</td></tr>`;
+  }).join("");
+  prevTags = now;
+}
+
+function alarms() {
+  const A = [];
+  if (!live) A.push({ sev: "red", t: "Simulator offline: no data from the plant" });
+  if (plant.mode === "estop") A.push({ sev: "red", key: plant.estopStation || undefined, t: `E-STOP · button at ${plant.estopWhere || "unknown location"} · ${estopStep()}` });
+  for (const s of plant.stations) {
+    if (s.stateClass === "faulted" && !s.planned) A.push({ sev: "red", key: s.key, t: `${s.key} ${s.name} · FAULT · ${s.stateText}` });
+    if (s.measure && !inSpec(s.measure, s.measure.trend[0])) A.push({ sev: "red", key: s.key, t: `${s.key} ${s.name} · reading ${fmtV(s.measure.trend[0])} outside spec ${s.measure.lsl} to ${s.measure.usl}` });
+    if (s.stateClass === "planned") A.push({ sev: "amber", key: s.key, t: `${s.key} ${s.name} · ${s.stateText}` });
+    if (s.warned) A.push({ sev: "amber", key: s.key, t: `${s.key} ${s.name} · ${s.service ? s.service.toLowerCase() + " due" : s.consumable ? s.consumable.label.toLowerCase() + " low" : "warning"}` });
+  }
+  if (plant.holds.length) A.push({ sev: "amber", t: `${plant.holds.length} module${plant.holds.length > 1 ? "s" : ""} on quality hold` });
+  if (prod && prod.vision && !prod.vision.online) A.push({ sev: "amber", t: "Vision inspector offline: modules pass uninspected" });
+  for (const a of plant.andons) {
+    const s = byKey.get(a.station);
+    A.push({ sev: "blue", key: a.station, t: `ANDON ${ANDON[a.kind] || a.kind} at ${a.station} ${s ? s.name : ""} · ${a.by}${a.ackAt != null ? ` · ${a.ackBy} on the way` : " · waiting"}` });
+  }
+  const rank = { red: 0, amber: 1, blue: 2 };
+  return A.sort((a, b) => rank[a.sev] - rank[b.sev]);
+}
+function renderAlarms() {
+  const A = alarms(), box = $("alarms");
+  box.className = A.some(a => a.sev === "red") ? "has red" : A.length ? "has" : "";
+  box.innerHTML = A.length ? `<span class="count">${A.length} active</span>` + A.map(a => {
+    const label = { red: "ALARM", amber: "WARN", blue: "ANDON" }[a.sev];
+    const text = a.sev === "blue" ? a.t.replace(/^ANDON /, "") : a.t;
+    return a.key ? `<button data-key="${esc(a.key)}"><span class="sev ${a.sev}">${label}</span>${esc(text)}</button>` : `<span><span class="sev ${a.sev}">${label}</span>${esc(text)}</span>`;
+  }).join("") : `<span class="count">No active alarms</span>`;
+}
+
+function renderHeader() {
+  const m = $("mode"), names = { running: "PLANT RUNNING", stopping: "CONTROLLED STOP", stopped: "STOPPED", estop: "E-STOP" };
+  m.textContent = names[plant.mode] || plant.mode; m.className = "badge " + plant.mode;
+  $("bStart").disabled = plant.mode === "running" || plant.mode === "estop";
+  $("bStop").disabled = plant.mode !== "running";
+  // The HMI can release and reset only its own E-stop. A station's button is released and reset at that station.
+  const local = plant.mode === "estop" && !plant.estopStation;
+  $("bReset").disabled = !local;
+  $("bResetLbl").innerHTML = local && plant.estopLatched ? `Release<small>HMI E-stop</small>`
+    : local ? `Reset<small>safety circuit</small>`
+    : plant.mode === "estop" ? `Reset<small>at ${esc(plant.estopWhere)}</small>` : `Reset<small>after an E-stop</small>`;
+  $("bReset").dataset.act = local && plant.estopLatched ? "release" : "reset";
+  $("bEstop").disabled = plant.mode === "estop";
+  $("clock").textContent = hms(plant.simTime);
+  $("feed").textContent = !live ? "sim offline" : !plant.running ? "sim paused" : `live · sim ×${plant.speed}`;
+  const L = s => prod && prod.lines ? prod.lines.find(x => x.short === s) : null, l1 = L("L1"), l2 = L("L2");
+  const fmtRate = (ps, tgt) => `${ps && ps.jph != null ? ps.jph.toFixed(0) : "—"} / ${tgt}`;
+  const t1 = plant.lines.find(l => l.short === "L1"), t2 = plant.lines.find(l => l.short === "L2");
+  $("kCars").textContent = fmtRate(l2, t2 ? t2.target : plant.targetJPH);
+  $("kMods").textContent = fmtRate(l1, t1 ? t1.target : plant.targetJPH * 4);
+  $("kShip").textContent = prod ? prod.shipped : "—";
+}
+
+// ---------- faceplate: a station's pop-up with its own controls ----------
+function openFace(key) { fpKey = key; renderFace(); if (!$("fp").open) $("fp").showModal(); }
+$("fpClose").onclick = () => $("fp").close();
+$("fp").addEventListener("close", () => { fpKey = null; $("fpBody").dataset.key = ""; });
+function renderFace() {
+  const s = fpKey && byKey.get(fpKey); if (!s) return;
+  const L = lamps(s), lk = look(s), dot = L.red !== "off" ? LAMP.red : L.blue !== "off" ? LAMP.blue : L.amber !== "off" ? LAMP.amber : L.green !== "off" ? LAMP.green : LAMP.off;
+  const a = andonBy.get(s.key), m = s.measure, c = m ? niceChar(m.char) : null;
+  $("fpTitle").textContent = `${tagNo(s)} · ${s.name}`;
+  const row = (k, v) => `<div><span>${k}</span><b class="num">${v}</b></div>`;
+  const info = `
+    <div class="fp-state"><i style="background:${dot}"></i>${esc(lk.label)} · <span style="font-weight:500">${esc(s.stateText)}</span></div>
+    <div class="fp-grid">
+      ${row("Operator", esc(s.robot ? "Robot" : s.operator))}${row("Part", esc(s.part || "—") + (s.rework ? " (rework)" : ""))}
+      ${row("Average cycle", s.avg ? s.avg.toFixed(1) + " s" : "—")}${row("Design cycle", s.ct0 + " s")}
+      ${row("Done this shift", s.done)}${row("Last 60 min", s.hour)}
+      ${row("First pass", s.fpy != null ? (s.fpy * 100).toFixed(1) + "%" : "—")}${row("Waiting in front", s.queue + (s.rwq ? ` + ${s.rwq} rework` : ""))}
+      ${m ? row(esc(c.label), `${fmtV(m.trend[0])} ${esc(c.unit)}`) + row("Setpoint", `${fmtV(m.setpoint)} (spec ${m.lsl} to ${m.usl})`) : ""}
+      ${s.consumable ? row(esc(s.consumable.label), `${s.consumable.level} / ${s.consumable.capacity}`) : ""}
+      ${s.risk != null && s.service ? row("Defect risk", (s.risk * 100).toFixed(1) + "%") : ""}
+      ${s.stock.map(k => row(esc(k.label), `${k.have} / ${k.cap}`)).join("")}
+      ${a ? row("Andon", esc(`${ANDON[a.kind]} by ${a.by}${a.ackAt != null ? ", " + a.ackBy + " on the way" : ""}`)) : ""}
+    </div>
+    ${s.role ? `<p class="fp-role">${esc(s.role)}</p>` : ""}
+    ${plant.mode === "estop" && plant.estopStation === s.key ? `<p class="fp-role" style="color:#8E1D17;font-weight:700">E-stop held at this station · ${esc(estopStep())}. It is released and reset on this station's screen, not from the HMI.</p>` : ""}`;
+  const acts = `
+    <div class="fp-actions">
+      <button class="btn" id="fpClear" ${s.stateClass === "faulted" && !s.planned && plant.mode !== "estop" ? "" : "disabled"}>Clear fault</button>
+      ${s.service ? `<button class="btn" id="fpService" ${s.stateClass === "faulted" ? "disabled" : ""}>${esc(s.service)}</button>` : ""}
+      ${m ? `<button class="btn plain" id="fpSp">Change setpoint</button>` : ""}
+      <a class="btn plain" style="display:inline-flex;align-items:center;text-decoration:none" href="/operator?station=${encodeURIComponent(s.key)}" target="_blank" rel="noopener">Station screen</a>
+      <button class="btn red" id="fpEstop" ${plant.mode === "estop" ? "disabled" : ""}>E-stop here</button>
+    </div>`;
+  const body = $("fpBody");
+  if (body.dataset.key !== s.key) { body.dataset.key = s.key; body.innerHTML = `<div id="fpInfo"></div><div id="fpAct"></div>`; }
+  $("fpInfo").innerHTML = info;
+  if ($("fpAct").dataset.html === acts) return;
+  $("fpAct").dataset.html = acts; $("fpAct").innerHTML = acts;
+  const on = (id, f) => { const b = $(id); if (b) b.onclick = f; };
+  on("fpClear", () => send({ action: "clear", station: s.key }, `Clear fault sent to ${s.name}`));
+  on("fpService", () => send({ action: "service", station: s.key }, `${s.service} sent to ${s.name}`));
+  on("fpEstop", () => send({ action: "estop", station: s.key, where: `${s.line} ${s.name} (Line HMI)` }, "E-STOP sent"));
+  on("fpSp", () => { $("fp").close(); $("spStation").value = s.key; spDirty = false; renderSetpoints(true); $("inSp").focus(); $("inSp").scrollIntoView({ block: "center" }); });
+}
+
+// Clicking a station, a supply box, an alarm or a trend opens its faceplate.
+// Opens on press (like a touch panel), so the once-a-second redraw can't swallow a click.
+document.addEventListener("pointerdown", e => {
+  if (e.button !== 0) return;
+  const t = e.target.closest("[data-key]");
+  if (t && !t.closest("dialog") && byKey.has(t.dataset.key)) openFace(t.dataset.key);
+});
+document.addEventListener("keydown", e => {
+  const t = e.target.closest && e.target.closest(".st");
+  if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openFace(t.dataset.key); }
+});
+
+// ---------- polling ----------
+async function getJSON(u) { const r = await fetch(u, { cache: "no-store" }); if (!r.ok) throw new Error(r.status); return r.json(); }
+async function poll() {
+  tick++;
+  try {
+    const d = await getJSON("/stations");
+    live = !!d.live; plant = d.plant;
+  } catch (e) { live = false; }
+  if (tick % 2 === 1) {
+    try { prod = await getJSON("/production"); } catch (e) { prod = null; }
+    // The latest inspection only exists once the vision inspector has checked a module.
+    if (prod && prod.vision && prod.vision.inspected > 0) { try { vis = await getJSON("/vision"); } catch (e) { vis = null; } }
+  }
+  document.body.classList.toggle("offline", !live);
+  if (!plant) return;
+  byKey = new Map(plant.stations.map(s => [s.key, s]));
+  andonBy = new Map(); for (const a of plant.andons) if (!andonBy.has(a.station)) andonBy.set(a.station, a);
+  renderHeader(); renderAlarms(); renderLines(); renderTanks(); renderSetpoints(false); renderTrends(); renderTags();
+  if (fpKey) renderFace();
+}
+poll();
+setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"strconv"
@@ -63,17 +64,64 @@ func main() {
 	mux.HandleFunc("GET /violations", srv.getViolations)
 	mux.HandleFunc("PUT /specs", srv.setSpec)
 
+	feed := &productionFeed{}
+	mux.HandleFunc("POST /production", feed.post)
+	mux.HandleFunc("GET /production", feed.get)
+
+	vision := &visionFeed{}
+	mux.HandleFunc("POST /vision", vision.post)
+	mux.HandleFunc("GET /vision", vision.get)
+	mux.HandleFunc("GET /vision/photo.png", vision.image(false))
+	mux.HandleFunc("GET /vision/heatmap.png", vision.image(true))
+
+	stations := &stationsFeed{}
+	mux.HandleFunc("POST /stations", stations.post)
+	mux.HandleFunc("GET /stations", stations.get)
+	mux.HandleFunc("POST /commands", stations.addCommand)
+	mux.HandleFunc("GET /commands", stations.takeCommands)
+	mux.HandleFunc("GET /operator", serveOperator)
+	mux.HandleFunc("GET /hmi", serveHMI)
+
 	// Claim the port first, so the browser only opens once the server is really ready.
+	url := "http://localhost" + addr
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		log.Fatalf("cannot listen on %s: %v (is the monitor already running?)", addr, err)
+		// Port taken. If it's another copy of the monitor, just show its dashboard instead of failing.
+		if alreadyRunning(url) {
+			log.Printf("the SPC monitor is already running, opening its dashboard at %s", url)
+			if !*noBrowser {
+				openBrowser(url)
+			}
+			return
+		}
+		log.Printf("cannot listen on %s: %v (another program is using port 8090)", addr, err)
+		pauseBeforeExit()
+		os.Exit(1)
 	}
-	url := "http://localhost" + addr
 	log.Printf("spc-monitor listening on %s, dashboard at %s", addr, url)
 	if !*noBrowser {
 		openBrowser(url)
 	}
 	log.Fatal(http.Serve(ln, withCORS(mux)))
+}
+
+// alreadyRunning reports whether an SPC monitor is already answering at url.
+func alreadyRunning(url string) bool {
+	client := http.Client{Timeout: 2 * time.Second}
+	r, err := client.Get(url + "/health")
+	if err != nil {
+		return false
+	}
+	defer r.Body.Close()
+	var h map[string]string
+	return r.StatusCode == http.StatusOK && json.NewDecoder(r.Body).Decode(&h) == nil && h["service"] == "spc-monitor"
+}
+
+// pauseBeforeExit keeps the console window open on an error, so a double-clicked
+// exe shows what went wrong instead of flashing closed.
+func pauseBeforeExit() {
+	fmt.Println("Press Enter to close.")
+	fmt.Scanln()
 }
 
 // openBrowser opens the dashboard in the system's default browser.

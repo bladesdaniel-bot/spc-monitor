@@ -1,6 +1,6 @@
 # SPC Monitor
 
-**Demo video:** [Watch the simulator running](EV%20Battery%20%26%20SPC%20Monitor%20Video/Spc-%26-Production%20Line%20Monitor-Video.mp4)
+**Demo video:** [Watch the full plant demo](Spc%20Monitor%20video/EV-Battery-Plant-Full-Demo.mp4)
 
 A real-time **statistical process control** service written in Go. It takes in measurements from production stations, learns what "normal" looks like for each one, and flags process drift **before** it turns into defective parts.
 
