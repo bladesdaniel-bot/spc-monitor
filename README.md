@@ -99,7 +99,7 @@ go run ./cmd/generator -mode drift
 
 Generator modes are `stable`, `drift`, `shift` and `spike`. Run `go run ./cmd/generator -h` for all options.
 
-**With the plant simulator.** Start the monitor, then open the simulator's `dist/Dashboard.html`. The dashboard, Line HMI and station screens come alive within a second or two. For the vision tile, start the simulator's vision inspector first. With both repos side by side in one folder, `Start Plant.bat` in that folder starts the inspector, the monitor and the simulator in order with one click.
+**With the plant simulator.** Start the monitor, then open the simulator's `dist/Dashboard.html`. The dashboard, Line HMI and station screens come alive within a second or two. For the vision tile, start the simulator's vision inspector first. With both repos side by side in one folder, the simulator's `tools/Start Plant.bat` starts the inspector, the monitor and the simulator in order with one click.
 
 ## API
 
